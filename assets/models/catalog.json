@@ -1,0 +1,13 @@
+{
+  "categories": [
+    ["all", "Todos"],
+    ["bedroom", "Dormitorio"],
+    ["living", "Sala"],
+    ["dining", "Comedor"],
+    ["office", "Oficina"],
+    ["kitchen", "Cocina"],
+    ["bath", "Baño"],
+    ["decor", "Decoración"]
+  ],
+  "models": []
+}

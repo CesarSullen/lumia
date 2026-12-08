@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta
+      name="description"
+      content="Amuebla habitaciones vacías con muebles 3D y graba la animación en video."
+    />
+    <meta property="og:title" content="Lumia" />
+    <meta
+      property="og:description"
+      content="Amuebla habitaciones vacías con muebles 3D y graba la animación en video."
+    />
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:image"
+      content="https://cesarsullen.github.io/lumia/assets/opengraph/opengraph.png"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lumia" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="theme-color" content="#17100d" />
+    <title>Lumia</title>
+    <link rel="icon" type="image/png" href="./assets/opengraph/logo.png" />
+    <link rel="apple-touch-icon" href="./assets/opengraph/icon-512.png" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="stylesheet" href="./css/style.css" />
+    <script type="importmap">
+      { "imports": { "three": "./js/vendor/three.module.js" } }
+    </script>
+  </head>
+  <body>
+    <main class="app">
+      <section id="stage" class="stage">
+        <canvas id="canvas" width="1080" height="1920"></canvas>
+        <div class="edit-bar" role="toolbar" aria-label="Edición del mueble">
+          <button
+            id="btn-mode"
+            class="nav-btn"
+            type="button"
+            aria-label="Mover"
+          >
+            <span class="icon">
+              <img
+                class="icon-light"
+                src="./assets/icons/arrows-out-cardinal.svg"
+                alt=""
+              />
+              <img
+                class="icon-dark"
+                src="./assets/icons/arrows-out-cardinal-dark.svg"
+                alt=""
+              />
+            </span>
+          </button>
+          <button
+            id="btn-delete"
+            class="nav-btn"
+            type="button"
+            aria-label="Eliminar mueble"
+          >
+            <span class="icon">
+              <img class="icon-light" src="./assets/icons/trash.svg" alt="" />
+              <img
+                class="icon-dark"
+                src="./assets/icons/trash-dark.svg"
+                alt=""
+              />
+            </span>
+          </button>
+          <button
+            id="btn-scale"
+            class="nav-btn"
+            type="button"
+            aria-label="Tamaño real"
+          >
+            <span class="icon">
+              <img class="icon-light" src="./assets/icons/ruler.svg" alt="" />
+              <img
+                class="icon-dark"
+                src="./assets/icons/ruler-dark.svg"
+                alt=""
+              />
+            </span>
+          </button>
+          <button
+            id="btn-floor"
+            class="nav-btn"
+            type="button"
+            aria-label="Apoyar en el suelo"
+          >
+            <span class="icon">
+              <img
+                class="icon-light"
+                src="./assets/icons/arrow-line-down.svg"
+                alt=""
+              />
+              <img
+                class="icon-dark"
+                src="./assets/icons/arrow-line-down-dark.svg"
+                alt=""
+              />
+            </span>
+          </button>
+        </div>
+        <p id="empty-hint" class="empty-hint">
+          Sube la foto de una habitación para empezar
+        </p>
+      </section>
+
+      <section id="panel-catalog" class="panel" aria-label="Muebles">
+        <p id="catalog-note" class="panel-note is-collapsed"></p>
+        <button
+          id="btn-reconnect"
+          class="option-btn is-collapsed"
+          type="button"
+        >
+          Permitir acceso a la carpeta
+        </button>
+        <ul id="chips" class="chips"></ul>
+        <ul id="catalog" class="catalog"></ul>
+      </section>
+
+      <section id="panel-animation" class="panel" aria-label="Animación">
+        <h2 class="panel-title">Aparición</h2>
+        <ul id="animations" class="option-list"></ul>
+        <h2 class="panel-title">Movimiento del entorno</h2>
+        <ul id="motions" class="option-list"></ul>
+      </section>
+
+      <section id="panel-camera" class="panel" aria-label="Cámara y luz">
+        <h2 class="panel-title">Cámara</h2>
+        <label class="slider">
+          <span>Ángulo de visión</span>
+          <input
+            id="cam-fov"
+            type="range"
+            min="30"
+            max="120"
+            step="1"
+            value="55"
+          />
+        </label>
+        <label class="slider">
+          <span>Altura</span>
+          <input
+            id="cam-height"
+            type="range"
+            min="0.3"
+            max="3"
+            step="0.05"
+            value="1.4"
+          />
+        </label>
+        <label class="slider">
+          <span>Inclinación</span>
+          <input
+            id="cam-tilt"
+            type="range"
+            min="-45"
+            max="45"
+            step="1"
+            value="-8"
+          />
+        </label>
+        <h2 class="panel-title">Luz</h2>
+        <label class="slider">
+          <span>Dirección</span>
+          <input
+            id="light-angle"
+            type="range"
+            min="-180"
+            max="180"
+            step="1"
+            value="35"
+          />
+        </label>
+        <label class="slider">
+          <span>Intensidad</span>
+          <input
+            id="light-intensity"
+            type="range"
+            min="0.4"
+            max="3"
+            step="0.05"
+            value="1"
+          />
+        </label>
+        <label class="slider">
+          <span>Calidez</span>
+          <input
+            id="light-warmth"
+            type="range"
+            min="0"
+            max="1"
+            step="0.02"
+            value="0.6"
+          />
+        </label>
+        <label class="slider">
+          <span>Sombra</span>
+          <input
+            id="light-shadow"
+            type="range"
+            min="0"
+            max="0.7"
+            step="0.02"
+            value="0.3"
+          />
+        </label>
+        <h2 class="panel-title">Habitación</h2>
+        <label class="slider">
+          <span>Ancho</span>
+          <input
+            id="room-width"
+            type="range"
+            min="2"
+            max="10"
+            step="0.1"
+            value="5"
+          />
+        </label>
+        <label class="slider">
+          <span>Fondo hasta la pared</span>
+          <input
+            id="room-depth"
+            type="range"
+            min="2"
+            max="12"
+            step="0.1"
+            value="4"
+          />
+        </label>
+        <label class="slider">
+          <span>Alto</span>
+          <input
+            id="room-height"
+            type="range"
+            min="2"
+            max="6"
+            step="0.05"
+            value="2.6"
+          />
+        </label>
+        <label class="slider">
+          <span>Desplazamiento lateral</span>
+          <input
+            id="room-shift"
+            type="range"
+            min="-3"
+            max="3"
+            step="0.05"
+            value="0"
+          />
+        </label>
+      </section>
+
+      <section id="panel-project" class="panel" aria-label="Proyecto y ajustes">
+        <h2 class="panel-title">Proyecto</h2>
+        <ul class="option-list">
+          <li>
+            <button id="btn-save" class="option-btn" type="button">
+              Guardar proyecto
+            </button>
+          </li>
+          <li>
+            <button id="btn-open" class="option-btn" type="button">
+              Abrir proyecto
+            </button>
+          </li>
+          <li>
+            <button id="btn-ai" class="option-btn" type="button">
+              Posicionar con IA
+            </button>
+          </li>
+        </ul>
+        <h2 class="panel-title">Origen de los modelos</h2>
+        <ul class="option-list">
+          <li>
+            <button class="option-btn" type="button" data-origin="repo">
+              Repo de modelos
+            </button>
+          </li>
+          <li>
+            <button class="option-btn" type="button" data-origin="local">
+              Carpeta local
+            </button>
+          </li>
+          <li>
+            <button id="btn-folder" class="option-btn" type="button">
+              Elegir carpeta
+            </button>
+          </li>
+          <li>
+            <button id="btn-rescan" class="option-btn" type="button">
+              Reescanear carpeta
+            </button>
+          </li>
+        </ul>
+        <p id="storage-used" class="panel-note"></p>
+        <ul class="option-list">
+          <li>
+            <button id="btn-clear" class="option-btn" type="button">
+              Borrar caché
+            </button>
+          </li>
+        </ul>
+        <div id="cache-confirm" class="confirm is-collapsed">
+          <p class="panel-note">
+            Se borrarán los modelos descargados y las miniaturas. Tus archivos
+            no se tocan.
+          </p>
+          <button id="btn-clear-yes" class="option-btn" type="button">
+            Sí, borrar
+          </button>
+          <button id="btn-clear-no" class="option-btn" type="button">
+            Cancelar
+          </button>
+        </div>
+        <h2 class="panel-title">Créditos</h2>
+        <ul class="option-list">
+          <li>
+            <button id="btn-credits" class="option-btn" type="button">
+              Créditos y licencias
+            </button>
+          </li>
+          <li class="is-collapsed">
+            <button id="btn-copy-credits" class="option-btn" type="button">
+              Copiar créditos
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <section id="panel-ai" class="panel" aria-label="Posicionar con IA">
+        <h2 class="panel-title">Posicionar con IA</h2>
+        <p class="panel-note">
+          1. Copia el prompt. Incluye los datos actuales de la escena y de los
+          muebles.
+        </p>
+        <p class="panel-note">2. Pégalo en la IA junto con la foto de fondo.</p>
+        <p class="panel-note">
+          3. Pega aquí el código que te devuelva y aplícalo.
+        </p>
+        <ul class="option-list">
+          <li>
+            <button id="btn-ai-copy" class="option-btn" type="button">
+              Copiar prompt
+            </button>
+          </li>
+        </ul>
+        <textarea
+          id="ai-code"
+          class="code-box"
+          rows="7"
+          spellcheck="false"
+          placeholder="Pega aquí el código JSON de la IA"
+        ></textarea>
+        <ul class="option-list">
+          <li>
+            <button id="btn-ai-apply" class="option-btn" type="button">
+              Aplicar código
+            </button>
+          </li>
+          <li>
+            <button id="btn-ai-back" class="option-btn" type="button">
+              Volver
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <section
+        id="panel-credits"
+        class="panel"
+        aria-label="Créditos y licencias"
+      >
+        <h2 class="panel-title">Créditos y licencias</h2>
+        <div class="credits-text">
+          <p>
+            Los modelos 3D provienen del conjunto de datos Amazon Berkeley
+            Objects (ABO). Autoría: Amazon.com. Licencia: Creative Commons
+            Atribución 4.0 Internacional (CC BY 4.0),
+            <a
+              href="https://creativecommons.org/licenses/by/4.0/"
+              target="_blank"
+              rel="noopener noreferrer"
+              >creativecommons.org/licenses/by/4.0</a
+            >. Fueron redimensionados y comprimidos para esta app. Fuente:
+            <a
+              href="https://amazon-berkeley-objects.s3.amazonaws.com/index.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              >amazon-berkeley-objects.s3.amazonaws.com</a
+            >. Amazon.com y la Universidad de California, Berkeley no respaldan
+            esta app.
+          </p>
+          <p>
+            Creadores del conjunto de datos: Matthieu Guillaumin, Thomas
+            Dideriksen, Kenan Deng, Himanshu Arora, Arnab Dhua, Xi (Brian) Zhang
+            y Tomas Yago-Vicente (Amazon.com); Jasmine Collins, Shubham Goel y
+            Jitendra Malik (UC Berkeley).
+          </p>
+        </div>
+        <ul class="option-list">
+          <li>
+            <button id="btn-credits-back" class="option-btn" type="button">
+              Volver
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <input
+        id="folder-input"
+        class="visually-hidden"
+        type="file"
+        webkitdirectory
+        multiple
+      />
+      <nav class="toolbar" aria-label="Herramientas">
+        <input
+          id="photo-input"
+          class="visually-hidden"
+          type="file"
+          accept="image/*"
+        />
+        <input
+          id="project-input"
+          class="visually-hidden"
+          type="file"
+          accept=".json,application/json"
+        />
+        <button
+          id="btn-photo"
+          class="nav-btn"
+          type="button"
+          aria-label="Elegir foto"
+        >
+          <span class="icon">
+            <img class="icon-light" src="./assets/icons/image.svg" alt="" />
+            <img class="icon-dark" src="./assets/icons/image-dark.svg" alt="" />
+          </span>
+          <span class="nav-label">Foto</span>
+        </button>
+        <button
+          id="btn-add"
+          class="nav-btn"
+          type="button"
+          aria-label="Añadir mueble"
+        >
+          <span class="icon">
+            <img class="icon-light" src="./assets/icons/plus.svg" alt="" />
+            <img class="icon-dark" src="./assets/icons/plus-dark.svg" alt="" />
+          </span>
+          <span class="nav-label">Muebles</span>
+        </button>
+        <button
+          id="btn-animation"
+          class="nav-btn"
+          type="button"
+          aria-label="Animación y cámara"
+        >
+          <span class="icon">
+            <img class="icon-light" src="./assets/icons/sparkle.svg" alt="" />
+            <img
+              class="icon-dark"
+              src="./assets/icons/sparkle-dark.svg"
+              alt=""
+            />
+          </span>
+          <span class="nav-label">Animación</span>
+        </button>
+        <button
+          id="btn-camera"
+          class="nav-btn"
+          type="button"
+          aria-label="Ajustar cámara y luz"
+        >
+          <span class="icon">
+            <img
+              class="icon-light"
+              src="./assets/icons/sliders-horizontal.svg"
+              alt=""
+            />
+            <img
+              class="icon-dark"
+              src="./assets/icons/sliders-horizontal-dark.svg"
+              alt=""
+            />
+          </span>
+          <span class="nav-label">Escena</span>
+        </button>
+        <button
+          id="btn-project"
+          class="nav-btn"
+          type="button"
+          aria-label="Proyecto"
+        >
+          <span class="icon">
+            <img
+              class="icon-light"
+              src="./assets/icons/floppy-disk.svg"
+              alt=""
+            />
+            <img
+              class="icon-dark"
+              src="./assets/icons/floppy-disk-dark.svg"
+              alt=""
+            />
+          </span>
+          <span class="nav-label">Proyecto</span>
+        </button>
+        <button
+          id="btn-play"
+          class="nav-btn"
+          type="button"
+          aria-label="Reproducir"
+        >
+          <span class="icon">
+            <img class="icon-light" src="./assets/icons/play.svg" alt="" />
+            <img class="icon-dark" src="./assets/icons/play-dark.svg" alt="" />
+          </span>
+          <span class="nav-label">Reproducir</span>
+        </button>
+        <button
+          id="btn-record"
+          class="nav-btn"
+          type="button"
+          aria-label="Reproducir y grabar"
+        >
+          <span class="icon">
+            <img class="icon-light" src="./assets/icons/record.svg" alt="" />
+            <img
+              class="icon-dark"
+              src="./assets/icons/record-dark.svg"
+              alt=""
+            />
+          </span>
+          <span class="nav-label">Grabar</span>
+        </button>
+      </nav>
+    </main>
+
+    <p id="toast" class="toast" role="status"></p>
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,116 @@
+{
+  "id": "/lumia/",
+  "name": "Lumia",
+  "short_name": "Lumia",
+  "description": "Amuebla habitaciones vacías con muebles 3D y graba la animación en video.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#17100d",
+  "theme_color": "#17100d",
+  "categories": ["photo", "productivity"],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "prefer_related_applications": false,
+  "related_applications": [],
+  "icons": [
+    {
+      "src": "./assets/opengraph/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./assets/opengraph/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "./assets/opengraph/icon-1254.png",
+      "sizes": "1254x1254",
+      "type": "image/png"
+    },
+    {
+      "src": "./assets/opengraph/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "./assets/screenshots/editor-narrow.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Habitación con muebles en Lumia"
+    },
+    {
+      "src": "./assets/screenshots/catalog-narrow.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Catálogo de muebles por categoría"
+    },
+    {
+      "src": "./assets/screenshots/scene-narrow.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Ajustes de cámara, luz y habitación"
+    },
+    {
+      "src": "./assets/screenshots/editor-wide.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Editor de Lumia en escritorio"
+    },
+    {
+      "src": "./assets/screenshots/catalog-wide.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Catálogo de muebles en escritorio"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Muebles",
+      "url": "./#add",
+      "icons": [
+        {
+          "src": "./assets/shortcuts/add.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Cámara y luz",
+      "url": "./#scene",
+      "icons": [
+        {
+          "src": "./assets/shortcuts/scene.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Proyecto",
+      "url": "./#project",
+      "icons": [
+        {
+          "src": "./assets/shortcuts/project.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}
