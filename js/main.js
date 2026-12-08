@@ -38,7 +38,17 @@ const ANIMATIONS = [
   ["drop", "Caer desde arriba"],
   ["grow", "Crecer desde cero"],
   ["spin", "Crecer girando"],
+  ["wall", "Entrar desde la pared"],
+  ["sweep", "Barrido de luz"],
 ];
+
+const EFFECTS = [
+  ["dust", "Polvo en la luz"],
+  ["punch", "Golpe de zoom"],
+];
+
+const DUST_COUNT = 160;
+const PUNCH_ZOOM = 0.08;
 
 const MOTIONS = [
   ["none", "Estático"],
@@ -80,6 +90,7 @@ let selected = null;
 let modeIndex = 0;
 let animType = "drop";
 let motionType = "dolly-in";
+const effects = { dust: false, punch: false };
 let anim = null;
 let recorder = null;
 let recordedChunks = [];
@@ -458,6 +469,46 @@ async function loadModel(entry) {
   return modelCache.get(entry.id).clone(true);
 }
 
+// Each item gets its own materials so a light sweep can reveal it from bottom to top
+function prepareReveal(holder) {
+  const uniforms = {
+    uReveal: { value: 1.1 },
+    uBase: { value: 0 },
+    uHeight: { value: 1 },
+  };
+  holder.userData.reveal = uniforms;
+  holder.traverse((node) => {
+    if (!node.isMesh) return;
+    node.material = node.material.clone();
+    node.material.customProgramCacheKey = () => "reveal";
+    node.material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nvarying float vRevealY;",
+        )
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nvRevealY = (modelMatrix * vec4(transformed, 1.0)).y;",
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nuniform float uReveal;\nuniform float uBase;\nuniform float uHeight;\nvarying float vRevealY;",
+        )
+        .replace(
+          "void main() {",
+          "void main() {\n  float revealRel = (vRevealY - uBase) / max(uHeight, 0.001);\n  if (revealRel > uReveal) discard;",
+        )
+        .replace(
+          "#include <emissivemap_fragment>",
+          "#include <emissivemap_fragment>\n  totalEmissiveRadiance += vec3(1.0, 0.72, 0.35) * (1.0 - smoothstep(0.0, 0.2, uReveal - revealRel)) * step(uReveal, 0.999) * 1.8;",
+        );
+    };
+  });
+}
+
 async function createItem(id) {
   const entry = entries.get(id);
   if (!entry) throw new Error("model");
@@ -468,6 +519,7 @@ async function createItem(id) {
     .getSize(new THREE.Vector3())
     .toArray()
     .map((value) => Math.round(value * 100) / 100);
+  prepareReveal(holder);
   holder.userData.isItem = true;
   holder.userData.modelId = id;
   holder.userData.source = entry.source;
@@ -887,9 +939,35 @@ document.querySelectorAll(".option-btn[data-motion]").forEach((button) => {
 });
 setMotion(motionType);
 
+function setEffect(id, on) {
+  if (!(id in effects)) return;
+  effects[id] = on;
+  document.querySelectorAll(".option-btn[data-effect]").forEach((button) => {
+    if (button.dataset.effect === id)
+      button.classList.toggle("is-selected", on);
+  });
+}
+
+$("effects").insertAdjacentHTML(
+  "beforeend",
+  EFFECTS.map(
+    ([id, name]) =>
+      `<li><button class="option-btn" type="button" data-effect="${id}">${name}</button></li>`,
+  ).join(""),
+);
+
+document.querySelectorAll(".option-btn[data-effect]").forEach((button) => {
+  button.addEventListener("click", () => {
+    setEffect(button.dataset.effect, !effects[button.dataset.effect]);
+    closePanels();
+    if (items.length) startPlayback(false);
+  });
+});
+
 // ANIMATION
 const clamp = (value) => Math.min(1, Math.max(0, value));
 const smooth = (p) => p * p * (3 - 2 * p);
+const easeOutCubic = (p) => 1 - (1 - p) ** 3;
 const easeOutBack = (p) => 1 + 2.70158 * (p - 1) ** 3 + 1.70158 * (p - 1) ** 2;
 
 function easeOutBounce(p) {
@@ -901,16 +979,50 @@ function easeOutBounce(p) {
   return n * (p - 2.625 / d) ** 2 + 0.984375;
 }
 
+function setReveal(item, value) {
+  const { uReveal, uBase, uHeight } = item.userData.reveal;
+  uReveal.value = value;
+  uBase.value = item.position.y;
+  uHeight.value = (item.userData.size?.[1] ?? 1) * item.scale.y;
+  item.traverse((node) => {
+    if (node.isMesh) node.castShadow = value > 0.55;
+  });
+}
+
+// The item starts hidden inside the nearest wall and slides into the room
+function slideFromWall(item, p) {
+  const { position, scale } = item.userData.base;
+  const half = Number(roomWidth.value) / 2;
+  const limit = half - 0.3;
+  const shift = THREE.MathUtils.clamp(Number(roomShift.value), -limit, limit);
+  const walls = [
+    { dx: 0, dz: -1, gap: position.z + Number(roomDepth.value) },
+    { dx: -1, dz: 0, gap: position.x - (shift - half) },
+    { dx: 1, dz: 0, gap: shift + half - position.x },
+  ];
+  const wall = walls.reduce((a, b) =>
+    Math.abs(b.gap) < Math.abs(a.gap) ? b : a,
+  );
+  const extent = (Math.max(...(item.userData.size ?? [1])) * scale.x) / 2;
+  const reach = Math.max(wall.gap, 0) + extent + 0.3;
+  const distance = (1 - easeOutCubic(p)) * reach;
+  item.position.x += wall.dx * distance;
+  item.position.z += wall.dz * distance;
+}
+
 function applyAnimation(item, p) {
   const { position, rotation, scale } = item.userData.base;
   item.visible = p > 0;
   item.position.copy(position);
   item.rotation.copy(rotation);
   item.scale.copy(scale);
+  setReveal(item, animType === "sweep" ? smooth(p) * 1.1 : 1.1);
   if (animType === "drop") {
     item.position.y = position.y + DROP_HEIGHT * (1 - easeOutBounce(p));
     return;
   }
+  if (animType === "wall") return slideFromWall(item, p);
+  if (animType === "sweep") return;
   item.scale.multiplyScalar(Math.max(easeOutBack(p), 0.0001));
   if (animType === "spin") item.rotation.y = rotation.y + (1 - p) * Math.PI * 2;
 }
@@ -943,11 +1055,111 @@ function applyMotion(progress) {
 }
 
 function resetMotion() {
+  dust.visible = false;
   updateCamera();
 }
 
 const animationLength = () =>
   (items.length - 1) * STAGGER + ITEM_DURATION + HOLD;
+
+// Soft dust specks drift inside the room while the animation plays
+const dust = new THREE.Points(
+  new THREE.BufferGeometry().setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array(DUST_COUNT * 3), 3),
+  ),
+  new THREE.PointsMaterial({
+    size: 0.05,
+    color: 0xfff1d6,
+    map: (() => {
+      const canvasDust = document.createElement("canvas");
+      canvasDust.width = 64;
+      canvasDust.height = 64;
+      const context = canvasDust.getContext("2d");
+      const glow = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+      glow.addColorStop(0, "rgba(255,255,255,1)");
+      glow.addColorStop(1, "rgba(255,255,255,0)");
+      context.fillStyle = glow;
+      context.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(canvasDust);
+    })(),
+    transparent: true,
+    opacity: 0.6,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  }),
+);
+dust.visible = false;
+dust.frustumCulled = false;
+scene.add(dust);
+const dustBase = new Float32Array(DUST_COUNT * 3);
+const dustPhase = new Float32Array(DUST_COUNT);
+
+// Fixed seed, so every playback and every video has the same dust
+function seedDust() {
+  let seed = 7;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const width = Number(roomWidth.value);
+  const depth = Number(roomDepth.value);
+  const height = Number(roomHeight.value);
+  const shift = Number(roomShift.value);
+  for (let i = 0; i < DUST_COUNT; i++) {
+    dustBase[i * 3] = shift + (random() - 0.5) * (width - 0.4);
+    dustBase[i * 3 + 1] = 0.2 + random() * (height - 0.4);
+    dustBase[i * 3 + 2] = -depth + 0.2 + random() * (depth + 3);
+    dustPhase[i] = random() * Math.PI * 2;
+  }
+}
+
+function updateDust(t) {
+  dust.visible = effects.dust;
+  if (!effects.dust) return;
+  const span = Math.max(Number(roomHeight.value) - 0.4, 0.5);
+  const attribute = dust.geometry.attributes.position;
+  for (let i = 0; i < DUST_COUNT; i++) {
+    const phase = dustPhase[i];
+    attribute.array[i * 3] =
+      dustBase[i * 3] + Math.sin(t * 0.35 + phase) * 0.12;
+    attribute.array[i * 3 + 1] =
+      0.2 +
+      ((dustBase[i * 3 + 1] - 0.2 + t * 0.04) % span) +
+      Math.sin(t * 0.5 + phase) * 0.04;
+    attribute.array[i * 3 + 2] =
+      dustBase[i * 3 + 2] + Math.cos(t * 0.3 + phase) * 0.1;
+  }
+  attribute.needsUpdate = true;
+}
+
+// A short push toward each item while it appears
+function applyPunch(t) {
+  let pulse = 0;
+  let focus = null;
+  items.forEach((item, index) => {
+    const x = (t - index * STAGGER - 0.15) / 1.0;
+    if (x <= 0 || x >= 1) return;
+    const value = Math.sin(Math.PI * x) ** 2;
+    if (value > pulse) {
+      pulse = value;
+      focus = item;
+    }
+  });
+  if (!focus) return;
+  camera.fov /= 1 + PUNCH_ZOOM * pulse;
+  camera.updateProjectionMatrix();
+  const target = new THREE.Vector3();
+  focus.getWorldPosition(target);
+  target.y += ((focus.userData.size?.[1] ?? 1) * focus.scale.y) / 2;
+  const look = new THREE.Matrix4().lookAt(camera.position, target, camera.up);
+  camera.quaternion.slerp(
+    new THREE.Quaternion().setFromRotationMatrix(look),
+    0.3 * pulse,
+  );
+}
 
 // Sets the whole scene for a given time and tells if the animation is over
 function frameAt(t) {
@@ -955,7 +1167,10 @@ function frameAt(t) {
     applyAnimation(item, clamp((t - index * STAGGER) / ITEM_DURATION)),
   );
   const total = animationLength();
+  if (motionType !== "none" || effects.punch) updateCamera();
   if (motionType !== "none") applyMotion(smooth(clamp(t / total)));
+  if (effects.punch) applyPunch(t);
+  updateDust(t);
   return t > total;
 }
 
@@ -964,6 +1179,7 @@ function stepAnimation() {
 }
 
 function prepareBase() {
+  seedDust();
   items.forEach((item) => {
     item.userData.base = {
       position: item.position.clone(),
@@ -1162,6 +1378,7 @@ function saveProject() {
     version: 1,
     animation: animType,
     motion: motionType,
+    effects: { ...effects },
     photo: photoData,
     camera: { fov: camFov.value, height: camHeight.value, tilt: camTilt.value },
     room: {
@@ -1214,6 +1431,9 @@ async function openProject(file) {
     updateLight();
     setAnimation(data.animation);
     setMotion(data.motion);
+    Object.keys(effects).forEach((id) =>
+      setEffect(id, data.effects?.[id] === true),
+    );
     photoData = null;
     if (
       typeof data.photo === "string" &&

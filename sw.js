@@ -1,4 +1,4 @@
-const VERSION = "0.0.1";
+const VERSION = "0.1.0";
 const CACHE = `lumia-${VERSION}`;
 const MODELS_CACHE = "modelos-v1";
 const MODELS_HOST = "cdn.jsdelivr.net";
