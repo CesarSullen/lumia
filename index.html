@@ -218,6 +218,17 @@
             value="0"
           />
         </label>
+        <label class="slider">
+          <span>Giro de la habitación</span>
+          <input
+            id="room-yaw"
+            type="range"
+            min="-60"
+            max="60"
+            step="1"
+            value="0"
+          />
+        </label>
         <h2 class="panel-title">Luz</h2>
         <label class="slider">
           <span>Dirección</span>
@@ -345,14 +356,24 @@
       <section id="panel-ai" class="panel" aria-label="Posicionar con IA">
         <h2 class="panel-title">Posicionar con IA</h2>
         <p class="panel-note">
-          1. Copia el prompt. Incluye los datos actuales de la escena y de los
-          muebles.
+          1. Guarda la foto con cuadrícula y copia el prompt.
         </p>
-        <p class="panel-note">2. Pégalo en la IA junto con la foto de fondo.</p>
+        <p class="panel-note">
+          2. Pega el prompt en la IA con esa foto adjunta.
+        </p>
         <p class="panel-note">
           3. Pega aquí el código que te devuelva y aplícalo.
         </p>
+        <p class="panel-note">
+          4. Si no queda bien, guarda la captura de la escena y copia el prompt
+          de ajuste. Adjunta las dos imágenes.
+        </p>
         <ul class="option-list">
+          <li>
+            <button id="btn-ai-grid" class="option-btn" type="button">
+              Guardar foto con cuadrícula
+            </button>
+          </li>
           <li>
             <button id="btn-ai-copy" class="option-btn" type="button">
               Copiar prompt
@@ -370,6 +391,16 @@
           <li>
             <button id="btn-ai-apply" class="option-btn" type="button">
               Aplicar código
+            </button>
+          </li>
+          <li>
+            <button id="btn-ai-capture" class="option-btn" type="button">
+              Guardar captura de la escena
+            </button>
+          </li>
+          <li>
+            <button id="btn-ai-adjust" class="option-btn" type="button">
+              Copiar prompt de ajuste
             </button>
           </li>
           <li>

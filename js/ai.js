@@ -6,12 +6,14 @@ export const LIMITS = {
   depth: [2, 12],
   roomHeight: [2, 6],
   shift: [-3, 3],
+  yaw: [-60, 60],
   angle: [-180, 180],
   intensity: [0.4, 3],
   warmth: [0, 1],
   shadow: [0, 0.7],
 };
 
+const SURFACES = ["floor", "back", "left", "right"];
 const clamp = (value, [min, max]) => Math.min(max, Math.max(min, value));
 
 function numbers(source, keys) {
@@ -21,6 +23,42 @@ function numbers(source, keys) {
     if (Number.isFinite(value)) result[key] = clamp(value, limit);
   });
   return result;
+}
+
+function parseItem(entry) {
+  const ref = Math.round(Number(entry?.ref));
+  if (!(ref >= 1)) return null;
+  const scale = Number(entry.scale);
+  const common = {
+    ref,
+    scale: Number.isFinite(scale) ? clamp(scale, [0.05, 20]) : 1,
+  };
+  const u = Number(entry.u);
+  const v = Number(entry.v);
+  if (
+    SURFACES.includes(entry.surface) &&
+    Number.isFinite(u) &&
+    Number.isFinite(v)
+  ) {
+    const facing = Number(entry.facing);
+    return {
+      ...common,
+      surface: entry.surface,
+      u: clamp(u, [-0.2, 1.2]),
+      v: clamp(v, [-0.2, 1.2]),
+      facing: Number.isFinite(facing) ? facing : 0,
+    };
+  }
+  const position = Array.isArray(entry.position)
+    ? entry.position.map(Number)
+    : [];
+  if (position.length !== 3 || !position.every(Number.isFinite)) return null;
+  const rotation = Number(entry.rotationY);
+  return {
+    ...common,
+    position: position.map((value) => clamp(value, [-20, 20])),
+    rotationY: Number.isFinite(rotation) ? rotation : 0,
+  };
 }
 
 // Reads the JSON block from the AI answer and keeps only valid values inside the allowed ranges
@@ -47,6 +85,7 @@ export function parseSceneCode(text) {
       ["depth", LIMITS.depth],
       ["height", LIMITS.roomHeight],
       ["shift", LIMITS.shift],
+      ["yaw", LIMITS.yaw],
     ]),
     light: numbers(data.light, [
       ["angle", LIMITS.angle],
@@ -54,28 +93,10 @@ export function parseSceneCode(text) {
       ["warmth", LIMITS.warmth],
       ["shadow", LIMITS.shadow],
     ]),
-    items: [],
+    items: (Array.isArray(data.items) ? data.items : [])
+      .map(parseItem)
+      .filter(Boolean),
   };
-  (Array.isArray(data.items) ? data.items : []).forEach((entry) => {
-    const ref = Math.round(Number(entry?.ref));
-    const position = Array.isArray(entry?.position)
-      ? entry.position.map(Number)
-      : [];
-    if (
-      !(ref >= 1) ||
-      position.length !== 3 ||
-      !position.every(Number.isFinite)
-    )
-      return;
-    const rotation = Number(entry.rotationY);
-    const scale = Number(entry.scale);
-    scene.items.push({
-      ref,
-      position: position.map((v) => clamp(v, [-20, 20])),
-      rotationY: Number.isFinite(rotation) ? rotation : 0,
-      scale: Number.isFinite(scale) ? clamp(scale, [0.05, 20]) : 1,
-    });
-  });
   const total =
     Object.keys(scene.camera).length +
     Object.keys(scene.room).length +
@@ -91,46 +112,72 @@ function furnitureList(items) {
   return items
     .map(
       (item) =>
-        `${item.ref}. ${item.name} (${item.category}), tamaño real ${item.size.join(" x ")} m (ancho x alto x fondo), posición actual [${item.position.join(", ")}], giro actual ${item.rotationY}°, escala ${item.scale}`,
+        `${item.ref}. ${item.name} (${item.category}), tamaño real ${item.size.join(" x ")} m (ancho x alto x fondo), ahora se ve con la base en u=${item.where.u}, v=${item.where.v}, giro ${item.rotationY}°, escala ${item.scale}`,
     )
     .join("\n");
 }
 
-// Builds the text the person pastes into the AI together with the room photo
-export function buildPrompt(state) {
-  const { camera, room, light, items } = state;
-  return `Eres un experto en composición de escenas 3D y fotografía de interiores. Te adjunto la foto de una habitación. La app Lumia usa esa foto como fondo dentro de una habitación 3D (una caja con suelo, techo y paredes) y coloca muebles 3D encima. Tu tarea es calcular los parámetros de la cámara, de la habitación y de la luz para que la caja coincida con las esquinas reales de la foto, y la posición, el giro y el tamaño de cada mueble para que la escena se vea natural y bien amueblada.
+function photoNote(photo) {
+  if (!photo) return "Todavía no hay foto cargada en la app.";
+  const shown = photo.visibleWidth < 0.99 || photo.visibleHeight < 0.99;
+  const size = `La foto original mide ${photo.width} x ${photo.height} píxeles.`;
+  return shown
+    ? `${size} La app solo muestra su parte central (${Math.round(photo.visibleWidth * 100)}% del ancho y ${Math.round(photo.visibleHeight * 100)}% del alto) en una vista vertical 9:16. Marca siempre los puntos sobre la foto original.`
+    : `${size} La app la muestra completa en una vista vertical 9:16.`;
+}
 
-SISTEMA DE COORDENADAS (todo en metros)
-- El origen está en el suelo. X crece hacia la derecha, Y hacia arriba y Z hacia la cámara.
-- La cámara está en (0, altura, 5) y mira hacia -Z. "fov" es el ángulo vertical en grados. "tilt" es la inclinación en grados: negativa mira hacia abajo y positiva hacia arriba.
-- La imagen es vertical 9:16. Con tanV = tan(fov/2) y tanH = tanV * 0.5625, un punto (x, y, z) se ve en la posición normalizada: relativo r = (x, y - altura, z - 5); profundidad = r.y * sen(tilt) + (5 - z) * cos(tilt); vertical = r.y * cos(tilt) + r.z * sen(tilt); ndc_x = x / (profundidad * tanH); ndc_y = vertical / (profundidad * tanV). En píxeles: u = (ndc_x + 1) / 2 * ancho de la imagen, v = (1 - ndc_y) / 2 * alto de la imagen.
-- La habitación es una caja: suelo en y = 0, techo en y = alto, pared del fondo en z = -fondo, pared izquierda en x = desplazamiento - ancho/2 y pared derecha en x = desplazamiento + ancho/2. La cámara está siempre dentro, en x = 0, así que |desplazamiento| debe ser menor que ancho/2 - 0.3.
-- La posición de un mueble es el punto central de su base (su parte más baja). En el suelo, y = 0. En un cuadro o un espejo de pared, y es la altura del borde inferior.
-- "rotationY" gira el mueble en grados alrededor de la vertical: 0 = el frente mira a +Z (hacia la cámara), 90 = mira a +X (derecha), -90 = mira a -X (izquierda), 180 = mira a la pared del fondo.
-- "scale" multiplica el tamaño real del modelo. 1 es el tamaño real. Cámbialo solo si algo se ve desproporcionado y mantenlo entre 0.7 y 1.4.
+function intro(mode) {
+  if (mode === "adjust") {
+    return `Ya apliqué una primera propuesta en Lumia. Te adjunto la foto original con cuadrícula y una captura de la escena actual, que muestra la caja de la habitación con líneas naranjas, los muebles y la misma cuadrícula. Compara las dos imágenes y corrige lo que no coincida. Devuelve el JSON completo corregido.`;
+  }
+  return `Te adjunto la foto de una habitación con una cuadrícula de coordenadas. La app Lumia usa esa foto como fondo dentro de una habitación 3D (una caja con suelo, techo y paredes) y coloca muebles 3D encima. Tu tarea es calibrar la cámara y la caja para que coincidan con la foto, y decir dónde se ve cada mueble en la foto.`;
+}
 
-CÓMO CALCULAR
-1. Cámara: busca el horizonte y las líneas de fuga. Un teléfono en vertical suele tener fov de 60 a 75 con la cámara principal y de 85 a 110 con el ultra gran angular (se nota por la deformación en los bordes). La altura de la cámara suele estar entre 1.1 y 1.6 m. Si el horizonte (la altura de la cámara sobre las paredes) queda por encima del centro de la imagen, el tilt es negativo; si queda por debajo, es positivo.
-2. Habitación: ajusta ancho, fondo, alto y desplazamiento hasta que las aristas de la caja coincidan con las esquinas reales de la foto: el encuentro de la pared del fondo con el suelo (zócalo), con el techo y con las paredes laterales. Si una pared lateral está muy cerca de la cámara, el desplazamiento debe acercarla.
-3. Luz: "angle" es de dónde viene el sol: la luz sale de la posición (sen(angle) * 6, 6, cos(angle) * 6), así que 0 viene desde la cámara, 90 desde la derecha, -90 desde la izquierda y 180 desde la pared del fondo. Colócala del lado de las ventanas de la foto. "intensity" va de 0.4 a 3 (1 es normal, menos en fotos oscuras). "warmth" va de 0 (fría) a 1 (cálida). "shadow" va de 0 a 0.7.
-4. Muebles: apóyalos en el suelo (y = 0), salvo cuadros y objetos de pared. Ponlos contra las paredes sin atravesarlas, usando la mitad de su fondo o de su ancho. La cama con el cabecero contra la pared, el sofá mirando al centro, la alfombra bajo la mesa de centro. Deja pasillos de al menos 0.8 m, no los superpongas y compruébalos con la fórmula de proyección para que se vean dentro del encuadre de la foto y no tapados por otros muebles. Un cuadro en la pared del fondo lleva z = -fondo + 0.02 y rotationY = 0, con el centro a 1.4 o 1.7 m de altura. En la pared izquierda lleva x = desplazamiento - ancho/2 + 0.02 y rotationY = 90. En la pared derecha lleva x = desplazamiento + ancho/2 - 0.02 y rotationY = -90.
+// Builds the text the person pastes into the AI, with the photo attached
+export function buildPrompt(state, mode = "initial") {
+  const { camera, room, light, items, photo } = state;
+  return `${intro(mode)}
+
+COORDENADAS EN LA FOTO
+La cuadrícula tiene líneas cada 0.1. "u" va de 0 a 1 de izquierda a derecha y "v" de 0 a 1 de arriba abajo. ${photoNote(photo)}
+Tú no calculas coordenadas 3D de los muebles. Solo dices en qué punto de la foto está cada uno y la app hace el cálculo.
+
+1. CALIBRACIÓN (cámara y caja)
+Las aristas de la caja deben quedar sobre las esquinas reales de la foto: el zócalo del fondo, el encuentro con el techo y las esquinas de las paredes.
+- camera.fov: ángulo vertical de la vista en grados. Un teléfono en vertical suele tener de 60 a 75 con la cámara principal y de 85 a 110 con el ultra gran angular (se nota por la deformación en los bordes).
+- camera.height: altura de la cámara sobre el suelo en metros, normalmente de 1.1 a 1.6.
+- camera.tilt: inclinación en grados. 0 es horizontal y negativo mira hacia abajo. Si el horizonte (la altura de los ojos) queda por encima del centro de la foto, la cámara mira hacia abajo.
+- room.width y room.height: ancho y alto de la caja en metros. room.depth: distancia en metros desde el centro de la escena hasta la pared del fondo. La cámara está 5 m por delante del centro, así que la distancia real a la pared del fondo es depth + 5.
+- room.shift: mueve la caja a la derecha (+) o a la izquierda (-). La cámara queda a width/2 - shift de la pared izquierda y a width/2 + shift de la pared derecha, así que úsalo cuando una pared lateral está pegada a la cámara.
+- room.yaw: gira la caja alrededor de la cámara, de -60 a 60 grados, para fotos tomadas en diagonal. Con yaw positivo la pared del fondo se ve oblicua y se aleja hacia la derecha (su lado izquierdo queda más cerca). Con 0 la cámara mira la pared del fondo de frente.
+- light: angle es de dónde viene la luz (0 desde la cámara, 90 desde la derecha, -90 desde la izquierda, 180 desde el fondo), a ser posible del lado de las ventanas. intensity va de 0.4 a 3 (menos de 1 en fotos oscuras), warmth de 0 (fría) a 1 (cálida) y shadow de 0 a 0.7.
+
+2. MUEBLES
+Para cada mueble de la lista indica:
+- "surface": "floor" si está en el suelo, o "back", "left" o "right" si va colgado de esa pared (cuadros, espejos).
+- "u" y "v": con "floor", el punto de la foto donde el centro de la base del mueble toca el suelo. Con una pared, el centro del cuadro sobre esa pared.
+- "facing": hacia dónde mira el frente del mueble, en grados respecto a la habitación. 0 mira hacia la cámara (de cara al espectador), 90 hacia la pared derecha, -90 hacia la izquierda y 180 hacia la pared del fondo. Los muebles pegados a una pared miran al interior de la habitación: contra el fondo 0, contra la pared izquierda 90, contra la pared derecha -90.
+- "scale": 1 casi siempre, entre 0.7 y 1.4.
+La app dibuja cada mueble en su tamaño real. Si va a quedar demasiado grande o pequeño en la foto, el problema es la calibración, no la escala. Piensa en las medidas reales para no superponer muebles ni cerrar el paso, y pon el mobiliario donde tendría sentido en la habitación.
 
 FORMATO DE RESPUESTA
-Responde SOLO con un bloque de código JSON con esta estructura exacta. Incluye todos los muebles de la lista, con "ref" igual a su número. "notes" es opcional, máximo 200 caracteres.
+Responde SOLO con un bloque de código JSON con esta estructura exacta. Incluye todos los muebles de la lista, con "ref" igual a su número. "notes" es opcional.
 \`\`\`json
 {
-  "version": 1,
+  "version": 2,
   "camera": { "fov": 70, "height": 1.4, "tilt": -5 },
-  "room": { "width": 4, "depth": 3, "height": 2.6, "shift": 0 },
+  "room": { "width": 4, "depth": 3, "height": 2.6, "shift": 0, "yaw": 0 },
   "light": { "angle": 30, "intensity": 1, "warmth": 0.6, "shadow": 0.3 },
-  "items": [{ "ref": 1, "position": [0, 0, -1], "rotationY": 0, "scale": 1 }],
+  "items": [
+    { "ref": 1, "surface": "floor", "u": 0.62, "v": 0.74, "facing": 0, "scale": 1 },
+    { "ref": 2, "surface": "back", "u": 0.6, "v": 0.33, "facing": 0, "scale": 1 }
+  ],
   "notes": ""
 }
 \`\`\`
-Rangos permitidos: fov ${LIMITS.fov.join(" a ")}, height ${LIMITS.height.join(" a ")}, tilt ${LIMITS.tilt.join(" a ")}, width ${LIMITS.width.join(" a ")}, depth ${LIMITS.depth.join(" a ")}, room.height ${LIMITS.roomHeight.join(" a ")}, shift ${LIMITS.shift.join(" a ")}, angle ${LIMITS.angle.join(" a ")}, intensity ${LIMITS.intensity.join(" a ")}, warmth ${LIMITS.warmth.join(" a ")}, shadow ${LIMITS.shadow.join(" a ")}.
+Rangos: fov ${LIMITS.fov.join(" a ")}, height ${LIMITS.height.join(" a ")}, tilt ${LIMITS.tilt.join(" a ")}, width ${LIMITS.width.join(" a ")}, depth ${LIMITS.depth.join(" a ")}, room.height ${LIMITS.roomHeight.join(" a ")}, shift ${LIMITS.shift.join(" a ")}, yaw ${LIMITS.yaw.join(" a ")}.
 
-ESTADO ACTUAL DE LA ESCENA (úsalo como punto de partida)
+ESTADO ACTUAL DE LA ESCENA
 Cámara: ${JSON.stringify(camera)}
 Habitación: ${JSON.stringify(room)}
 Luz: ${JSON.stringify(light)}

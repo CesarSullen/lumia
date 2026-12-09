@@ -29,13 +29,17 @@ const HEIGHT = 1920;
 const STAGGER = 0.7;
 const ITEM_DURATION = 0.9;
 const HOLD = 1.2;
-const DROP_HEIGHT = 5;
+const DROP_HEIGHT = 1.6;
+const SOFT_DROP_HEIGHT = 1.2;
+const SPIN_START = 0.2;
+const SPIN_TURN = Math.PI / 2;
 const MAX_PHOTO = 1600;
 const FPS = 30;
 const BITRATE = 8000000;
 
 const ANIMATIONS = [
-  ["drop", "Caer desde arriba"],
+  ["drop", "Caída con rebote"],
+  ["soft", "Caída suave"],
   ["grow", "Crecer desde cero"],
   ["spin", "Crecer girando"],
   ["wall", "Entrar desde la pared"],
@@ -175,7 +179,10 @@ const roomEdges = new LineSegments2(
 );
 roomEdges.visible = false;
 room.add(roomEdges);
-scene.add(room);
+const roomPivot = new THREE.Group();
+roomPivot.position.set(0, 0, 5);
+roomPivot.add(room);
+scene.add(roomPivot);
 
 // The photo is projected from this copy of the calibrated camera
 const restCamera = new THREE.PerspectiveCamera(55, WIDTH / HEIGHT, 0.1, 100);
@@ -311,6 +318,7 @@ const roomWidth = $("room-width");
 const roomDepth = $("room-depth");
 const roomHeight = $("room-height");
 const roomShift = $("room-shift");
+const roomYaw = $("room-yaw");
 
 function updateRoom() {
   const width = Number(roomWidth.value);
@@ -319,13 +327,33 @@ function updateRoom() {
   const limit = width / 2 - 0.3;
   const shift = THREE.MathUtils.clamp(Number(roomShift.value), -limit, limit);
   room.scale.set(width, height, depth + ROOM_FRONT);
-  room.position.set(shift, height / 2 - 0.003, (ROOM_FRONT - depth) / 2);
+  room.position.set(shift, height / 2 - 0.003, (ROOM_FRONT - depth) / 2 - 5);
+  roomPivot.rotation.y = THREE.MathUtils.degToRad(Number(roomYaw.value));
 }
 
-[roomWidth, roomDepth, roomHeight, roomShift].forEach((input) =>
+[roomWidth, roomDepth, roomHeight, roomShift, roomYaw].forEach((input) =>
   input.addEventListener("input", updateRoom),
 );
 updateRoom();
+
+// The room can turn around the camera, so points are converted to the room's own axes
+const PIVOT = new THREE.Vector3(0, 0, 5);
+const yawRad = () => THREE.MathUtils.degToRad(Number(roomYaw.value));
+
+function rotateAroundPivot(point, angle) {
+  const dx = point.x - PIVOT.x;
+  const dz = point.z - PIVOT.z;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return new THREE.Vector3(
+    PIVOT.x + dx * cos + dz * sin,
+    point.y,
+    PIVOT.z - dx * sin + dz * cos,
+  );
+}
+
+const toRoomFrame = (point) => rotateAroundPivot(point, -yawRad());
+const fromRoomFrame = (point) => rotateAroundPivot(point, yawRad());
 
 // LIGHT
 const lightAngle = $("light-angle");
@@ -968,15 +996,16 @@ document.querySelectorAll(".option-btn[data-effect]").forEach((button) => {
 const clamp = (value) => Math.min(1, Math.max(0, value));
 const smooth = (p) => p * p * (3 - 2 * p);
 const easeOutCubic = (p) => 1 - (1 - p) ** 3;
-const easeOutBack = (p) => 1 + 2.70158 * (p - 1) ** 3 + 1.70158 * (p - 1) ** 2;
+const easeOutBack = (p, c1 = 1.70158) =>
+  1 + (c1 + 1) * (p - 1) ** 3 + c1 * (p - 1) ** 2;
+const easeOutQuart = (p) => 1 - (1 - p) ** 4;
 
-function easeOutBounce(p) {
-  const n = 7.5625;
-  const d = 2.75;
-  if (p < 1 / d) return n * p * p;
-  if (p < 2 / d) return n * (p - 1.5 / d) ** 2 + 0.75;
-  if (p < 2.5 / d) return n * (p - 2.25 / d) ** 2 + 0.9375;
-  return n * (p - 2.625 / d) ** 2 + 0.984375;
+// One quick fall and a single small rebound, as a share of the drop height
+function dropOffset(p) {
+  const fall = 0.7;
+  if (p < fall) return 1 - (p / fall) ** 2;
+  const u = (p - fall) / (1 - fall);
+  return 0.12 * Math.sin(Math.PI * u) * (1 - u);
 }
 
 function setReveal(item, value) {
@@ -995,10 +1024,11 @@ function slideFromWall(item, p) {
   const half = Number(roomWidth.value) / 2;
   const limit = half - 0.3;
   const shift = THREE.MathUtils.clamp(Number(roomShift.value), -limit, limit);
+  const spot = toRoomFrame(position);
   const walls = [
-    { dx: 0, dz: -1, gap: position.z + Number(roomDepth.value) },
-    { dx: -1, dz: 0, gap: position.x - (shift - half) },
-    { dx: 1, dz: 0, gap: shift + half - position.x },
+    { dx: 0, dz: -1, gap: spot.z + Number(roomDepth.value) },
+    { dx: -1, dz: 0, gap: spot.x - (shift - half) },
+    { dx: 1, dz: 0, gap: shift + half - spot.x },
   ];
   const wall = walls.reduce((a, b) =>
     Math.abs(b.gap) < Math.abs(a.gap) ? b : a,
@@ -1006,8 +1036,11 @@ function slideFromWall(item, p) {
   const extent = (Math.max(...(item.userData.size ?? [1])) * scale.x) / 2;
   const reach = Math.max(wall.gap, 0) + extent + 0.3;
   const distance = (1 - easeOutCubic(p)) * reach;
-  item.position.x += wall.dx * distance;
-  item.position.z += wall.dz * distance;
+  const way = fromRoomFrame(
+    new THREE.Vector3(PIVOT.x + wall.dx, 0, PIVOT.z + wall.dz),
+  ).sub(PIVOT);
+  item.position.x += way.x * distance;
+  item.position.z += way.z * distance;
 }
 
 function applyAnimation(item, p) {
@@ -1018,13 +1051,22 @@ function applyAnimation(item, p) {
   item.scale.copy(scale);
   setReveal(item, animType === "sweep" ? smooth(p) * 1.1 : 1.1);
   if (animType === "drop") {
-    item.position.y = position.y + DROP_HEIGHT * (1 - easeOutBounce(p));
+    item.position.y = position.y + DROP_HEIGHT * dropOffset(p);
+    return;
+  }
+  if (animType === "soft") {
+    item.position.y = position.y + SOFT_DROP_HEIGHT * (1 - easeOutQuart(p));
     return;
   }
   if (animType === "wall") return slideFromWall(item, p);
   if (animType === "sweep") return;
+  if (animType === "spin") {
+    const grow = SPIN_START + (1 - SPIN_START) * easeOutBack(p, 0.8);
+    item.scale.multiplyScalar(grow);
+    item.rotation.y = rotation.y + (1 - easeOutCubic(p)) * SPIN_TURN;
+    return;
+  }
   item.scale.multiplyScalar(Math.max(easeOutBack(p), 0.0001));
-  if (animType === "spin") item.rotation.y = rotation.y + (1 - p) * Math.PI * 2;
 }
 
 // Moves are small and stay inside the room so the projected photo does not stretch
@@ -1091,7 +1133,7 @@ const dust = new THREE.Points(
 );
 dust.visible = false;
 dust.frustumCulled = false;
-scene.add(dust);
+roomPivot.add(dust);
 const dustBase = new Float32Array(DUST_COUNT * 3);
 const dustPhase = new Float32Array(DUST_COUNT);
 
@@ -1111,7 +1153,7 @@ function seedDust() {
   for (let i = 0; i < DUST_COUNT; i++) {
     dustBase[i * 3] = shift + (random() - 0.5) * (width - 0.4);
     dustBase[i * 3 + 1] = 0.2 + random() * (height - 0.4);
-    dustBase[i * 3 + 2] = -depth + 0.2 + random() * (depth + 3);
+    dustBase[i * 3 + 2] = -depth + 0.2 + random() * (depth + 3) - 5;
     dustPhase[i] = random() * Math.PI * 2;
   }
 }
@@ -1386,6 +1428,7 @@ function saveProject() {
       depth: roomDepth.value,
       height: roomHeight.value,
       shift: roomShift.value,
+      yaw: roomYaw.value,
     },
     light: {
       angle: lightAngle.value,
@@ -1426,6 +1469,7 @@ async function openProject(file) {
     roomDepth.value = num(data.room?.depth, 4);
     roomHeight.value = num(data.room?.height, 2.6);
     roomShift.value = num(data.room?.shift, 0);
+    roomYaw.value = num(data.room?.yaw, 0);
     updateRoom();
     updateCamera();
     updateLight();
@@ -1555,9 +1599,92 @@ $("btn-copy-credits").addEventListener("click", async () => {
 const round = (value, digits = 2) =>
   Math.round(value * 10 ** digits) / 10 ** digits;
 
+// Photo coordinates: u goes left to right and v goes top to bottom over the original photo
+const photoWindow = () =>
+  photoTexture?.userData.base ?? { rx: 1, ry: 1, ox: 0, oy: 0 };
+
+function photoToNdc(u, v) {
+  const { rx, ry, ox, oy } = photoWindow();
+  return new THREE.Vector2(
+    ((u - ox) / rx) * 2 - 1,
+    ((1 - v - oy) / ry) * 2 - 1,
+  );
+}
+
+function ndcToPhoto(ndc) {
+  const { rx, ry, ox, oy } = photoWindow();
+  return {
+    u: ox + rx * (ndc.x * 0.5 + 0.5),
+    v: 1 - (oy + ry * (ndc.y * 0.5 + 0.5)),
+  };
+}
+
+// The ray goes through the calibrated camera, not through the moving one
+function photoRay(u, v) {
+  const ndc = photoToNdc(u, v);
+  const origin = restCamera.position.clone();
+  const direction = new THREE.Vector3(ndc.x, ndc.y, 0.5)
+    .unproject(restCamera)
+    .sub(origin)
+    .normalize();
+  return { origin, direction };
+}
+
+// Finds the 3D spot behind a point of the photo and puts the item there
+function placeFromPhoto(item, { surface, u, v, facing, scale }) {
+  const { origin, direction } = photoRay(u, v);
+  const yaw = yawRad();
+  const size = item.userData.size ?? [1, 1, 1];
+  item.scale.setScalar(scale);
+  if (surface === "floor") {
+    if (direction.y >= -0.001) return false;
+    const point = origin
+      .clone()
+      .addScaledVector(direction, -origin.y / direction.y);
+    item.position.set(point.x, 0, point.z);
+  } else {
+    const half = Number(roomWidth.value) / 2;
+    const limit = half - 0.3;
+    const shift = THREE.MathUtils.clamp(Number(roomShift.value), -limit, limit);
+    const cos = Math.cos(-yaw);
+    const sin = Math.sin(-yaw);
+    const axis = surface === "back" ? "z" : "x";
+    const plane = {
+      back: -Number(roomDepth.value),
+      left: shift - half,
+      right: shift + half,
+    }[surface];
+    const start = toRoomFrame(origin);
+    const way = new THREE.Vector3(
+      direction.x * cos + direction.z * sin,
+      direction.y,
+      -direction.x * sin + direction.z * cos,
+    );
+    if (Math.abs(way[axis]) < 1e-4) return false;
+    const reach = (plane - start[axis]) / way[axis];
+    if (reach <= 0) return false;
+    const hit = start.clone().addScaledVector(way, reach);
+    hit[axis] += surface === "right" ? -0.02 : 0.02;
+    const world = fromRoomFrame(hit);
+    item.position.set(world.x, hit.y - (size[1] * scale) / 2, world.z);
+  }
+  item.rotation.set(0, yaw + THREE.MathUtils.degToRad(facing), 0);
+  return true;
+}
+
 function sceneState() {
   const categoryNames = new Map(categories);
+  const { rx, ry } = photoWindow();
+  const image = photoTexture?.image;
   return {
+    photo: image
+      ? {
+          width: image.width,
+          height: image.height,
+          visibleWidth: round(rx),
+          visibleHeight: round(ry),
+        }
+      : null,
     camera: {
       fov: Number(camFov.value),
       height: Number(camHeight.value),
@@ -1568,6 +1695,7 @@ function sceneState() {
       depth: Number(roomDepth.value),
       height: Number(roomHeight.value),
       shift: Number(roomShift.value),
+      yaw: Number(roomYaw.value),
     },
     light: {
       angle: Number(lightAngle.value),
@@ -1577,13 +1705,17 @@ function sceneState() {
     },
     items: items.map((item, index) => {
       const entry = entries.get(item.userData.modelId);
+      const where = ndcToPhoto(item.position.clone().project(restCamera));
       return {
         ref: index + 1,
         name: entry?.name ?? item.userData.modelId,
         category: categoryNames.get(entry?.category) ?? "sin categoría",
         size: item.userData.size ?? [1, 1, 1],
-        position: item.position.toArray().map((v) => round(v)),
-        rotationY: round(THREE.MathUtils.radToDeg(item.rotation.y), 1),
+        where: { u: round(where.u, 3), v: round(where.v, 3) },
+        rotationY: round(
+          THREE.MathUtils.radToDeg(item.rotation.y) - Number(roomYaw.value),
+          1,
+        ),
         scale: round(item.scale.x),
       };
     }),
@@ -1605,6 +1737,7 @@ function applySceneCode(text) {
       depth: roomDepth,
       height: roomHeight,
       shift: roomShift,
+      yaw: roomYaw,
     },
     light: {
       angle: lightAngle,
@@ -1622,17 +1755,130 @@ function applySceneCode(text) {
   updateCamera();
   updateLight();
   let placed = 0;
-  scene.items.forEach(({ ref, position, rotationY, scale }) => {
-    const item = items[ref - 1];
+  let failed = 0;
+  scene.items.forEach((spec) => {
+    const item = items[spec.ref - 1];
     if (!item) return;
-    item.position.set(...position);
-    item.rotation.set(0, THREE.MathUtils.degToRad(rotationY), 0);
-    item.scale.setScalar(scale);
+    if (spec.surface) {
+      if (placeFromPhoto(item, spec)) placed += 1;
+      else failed += 1;
+      return;
+    }
+    item.position.set(...spec.position);
+    item.rotation.set(0, THREE.MathUtils.degToRad(spec.rotationY), 0);
+    item.scale.setScalar(spec.scale);
     placed += 1;
   });
   select(null);
   closePanels();
-  showToast(`Escena ajustada con ${placed} muebles.`);
+  showToast(
+    `Escena ajustada con ${placed} muebles.${failed ? ` ${failed} quedaron sin colocar porque su punto no cae sobre la superficie.` : ""}`,
+    failed ? 5000 : 2600,
+  );
+}
+
+// Labeled lines every 0.1 so the AI can read photo coordinates
+function drawGrid(context, width, height, toX, toY) {
+  context.save();
+  context.font = `${Math.round(width / 40)}px sans-serif`;
+  const line = (x1, y1, x2, y2) => {
+    context.beginPath();
+    context.moveTo(x1, y1);
+    context.lineTo(x2, y2);
+    context.stroke();
+  };
+  for (let i = 0; i <= 10; i++) {
+    const value = i / 10;
+    const x = toX(value);
+    const y = toY(value);
+    [
+      ["rgba(0,0,0,0.6)", Math.max(3, width / 400)],
+      ["rgba(255,255,255,0.85)", Math.max(1, width / 900)],
+    ].forEach(([color, thickness]) => {
+      context.strokeStyle = color;
+      context.lineWidth = thickness;
+      if (x >= 0 && x <= width) line(x, 0, x, height);
+      if (y >= 0 && y <= height) line(0, y, width, y);
+    });
+    const label = value.toFixed(1);
+    const box = context.measureText(label).width + 6;
+    const size = Math.round(width / 40);
+    context.fillStyle = "rgba(0,0,0,0.7)";
+    if (x >= 0 && x <= width) context.fillRect(x + 2, 2, box, size + 4);
+    if (y >= 0 && y <= height) context.fillRect(2, y + 2, box, size + 4);
+    context.fillStyle = "#fff";
+    if (x >= 0 && x <= width) context.fillText(label, x + 5, size);
+    if (y >= 0 && y <= height) context.fillText(label, 5, y + size);
+  }
+  context.restore();
+}
+
+async function savePhotoGrid() {
+  if (!photoData) return showToast("Primero elige una foto.");
+  try {
+    const image = new Image();
+    image.src = photoData;
+    await image.decode();
+    const out = document.createElement("canvas");
+    out.width = image.width;
+    out.height = image.height;
+    const context = out.getContext("2d");
+    context.drawImage(image, 0, 0);
+    drawGrid(
+      context,
+      out.width,
+      out.height,
+      (u) => u * out.width,
+      (v) => v * out.height,
+    );
+    out.toBlob(
+      (blob) => blob && downloadBlob(blob, "foto-con-cuadricula.jpg"),
+      "image/jpeg",
+      0.9,
+    );
+  } catch {
+    showToast("No se pudo preparar la foto.");
+  }
+}
+
+// The capture shows the room box in orange and the same grid, so the AI can compare it with the photo
+function saveSceneCapture() {
+  if (!photoTexture) return showToast("Primero elige una foto.");
+  if (anim) return;
+  grid.visible = true;
+  roomEdges.visible = true;
+  renderer.render(scene, camera);
+  const out = document.createElement("canvas");
+  out.width = 540;
+  out.height = 960;
+  const context = out.getContext("2d");
+  context.drawImage(canvas, 0, 0, out.width, out.height);
+  updateGuides();
+  const { rx, ry, ox, oy } = photoWindow();
+  drawGrid(
+    context,
+    out.width,
+    out.height,
+    (u) => ((u - ox) / rx) * out.width,
+    (v) => (1 - (1 - v - oy) / ry) * out.height,
+  );
+  out.toBlob(
+    (blob) => blob && downloadBlob(blob, "lumia-escena.jpg"),
+    "image/jpeg",
+    0.9,
+  );
+}
+
+async function copyPrompt(mode) {
+  try {
+    await navigator.clipboard.writeText(buildPrompt(sceneState(), mode));
+    showToast(
+      "Prompt copiado. Pégalo en la IA con las imágenes adjuntas.",
+      4000,
+    );
+  } catch {
+    showToast("No se pudo copiar el prompt.");
+  }
 }
 
 $("btn-ai").addEventListener("click", () => {
@@ -1645,15 +1891,10 @@ $("btn-ai-back").addEventListener("click", () => {
   togglePanel("panel-project");
 });
 
-$("btn-ai-copy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(buildPrompt(sceneState()));
-    showToast("Prompt copiado. Pégalo en la IA junto con la foto.", 4000);
-  } catch {
-    showToast("No se pudo copiar el prompt.");
-  }
-});
-
+$("btn-ai-grid").addEventListener("click", savePhotoGrid);
+$("btn-ai-capture").addEventListener("click", saveSceneCapture);
+$("btn-ai-copy").addEventListener("click", () => copyPrompt("initial"));
+$("btn-ai-adjust").addEventListener("click", () => copyPrompt("adjust"));
 $("btn-ai-apply").addEventListener("click", () => {
   applySceneCode($("ai-code").value);
 });
